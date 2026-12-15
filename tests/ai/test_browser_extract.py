@@ -60,7 +60,9 @@ async def test_browser_extract_returns_plain_mcp_text(boxes: bool | None) -> Non
             "boxes",
             "search",
             "main_content_only",
+            "link_mode",
         }
+        assert tool.input_schema["properties"]["link_mode"]["default"] == "ref"
         assert tool.input_schema["properties"]["extraction_type"]["default"] == "snapshot"
         assert set(tool.input_schema["properties"]["extraction_type"]["enum"]) == {
             "snapshot",

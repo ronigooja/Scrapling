@@ -53,7 +53,9 @@ async def test_browser_extract_content_formats_and_cleaning(
 ) -> None:
     server, session, page = _server()
     async with Client(server._build_server("127.0.0.1", 8000)) as client:
-        text = await _extract(client, extraction_type=kind, main_content_only=main_content_only, depth=1, boxes=False)
+        text = await _extract(
+            client, extraction_type=kind, main_content_only=main_content_only, depth=1, boxes=False, link_mode="full"
+        )
     assert "Café مرحبا" in text and "Outside text" in text
     assert ("Hidden text" in text) is not main_content_only
     assert ("Head title" in text) is not main_content_only
@@ -72,12 +74,23 @@ async def test_browser_extract_content_formats_and_cleaning(
 
 
 @pytest.mark.asyncio
+async def test_browser_extract_default_resolves_relative_link_in_target() -> None:
+    server, _, page = _server()
+    page.locator.return_value.evaluate.return_value = ['<a href="more">More</a>', "https://extract.test/base/"]
+    async with Client(server._build_server("127.0.0.1", 8000)) as client:
+        output = await _extract(client, target="a", extraction_type="markdown")
+        header, content = output.split("\n\n", 1)
+        assert "More [L1]" in content
+        assert await server.resolve_link(header.removeprefix("link_batch: "), 1) == "https://extract.test/base/more"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["html", "markdown", "text"])
 @pytest.mark.parametrize("target", ["#title", "xpath=//h1", "aria-ref=e2"])
 async def test_browser_extract_content_target_is_native_and_strict(kind: str, target: str) -> None:
     server, session, page = _server()
     async with Client(server._build_server("127.0.0.1", 8000)) as client:
-        text = await _extract(client, extraction_type=kind, target=target)
+        text = await _extract(client, extraction_type=kind, target=target, link_mode="full")
     assert "Café مرحبا" in text and "Outside text" not in text
     page.locator.assert_called_once_with(target)
     page.locator.return_value.evaluate.assert_awaited_once_with("(element) => element.outerHTML")
@@ -107,7 +120,7 @@ async def test_browser_extract_content_empty_result_is_empty_text(kind: str, tar
     page.content.return_value = '<html><body><p id="empty"></p></body></html>'
     page.locator.return_value.evaluate.return_value = '<p id="empty"></p>'
     async with Client(server._build_server("127.0.0.1", 8000)) as client:
-        assert await _extract(client, extraction_type=kind, target=target) == ""
+        assert await _extract(client, extraction_type=kind, target=target, link_mode="full") == ""
 
 
 @pytest.mark.asyncio
@@ -284,7 +297,7 @@ async def test_browser_extract_content_live_formats_preserve_current_page() -> N
         page.on("request", lambda request: requests.append(request.url))
         for kind in ("html", "markdown", "text"):
             for clean in (False, True):
-                text = await _extract(client, extraction_type=kind, main_content_only=clean)
+                text = await _extract(client, extraction_type=kind, main_content_only=clean, link_mode="full")
                 assert "نتائج جديدة 🌍" in text and "Café مرحبا" in text and "Outside text" in text
                 assert ("Hidden text" in text) is not clean
                 assert ("Head title" in text) is not clean

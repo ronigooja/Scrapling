@@ -722,6 +722,7 @@ class Convertor:
         extraction_type: extraction_types = "markdown",
         css_selector: Optional[str] = None,
         main_content_only: bool = False,
+        transform: Optional[Callable[[Selector], Selector]] = None,
     ) -> Generator[str, None, None]:
         """Extract the content of a Selector"""
         if not page or not isinstance(page, Selector):  # pragma: no cover
@@ -736,6 +737,8 @@ class Convertor:
 
             pages = [page] if not css_selector else cast(Selectors, page.css(css_selector))
             for page in pages:
+                if transform is not None:
+                    page = transform(page)
                 match extraction_type:
                     case "markdown":
                         yield cls._convert_to_markdown(page.html_content)

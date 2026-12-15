@@ -31,7 +31,6 @@ from scrapling.core.ai.server import (
     _session_settings,
     _StaticTokenVerifier,
     _STEALTH_FETCH_KEYS,
-    _translate_response,
 )
 from scrapling.engines._browsers._validators import RemoteConfig, StealthConfig, models_default_values, validate
 from scrapling.fetchers import AsyncRemoteSession, AsyncStealthySession, FetcherSession
@@ -49,6 +48,7 @@ MCP_TOOLS = {
     "browser_actions",
     "browser_evaluate",
     "browser_extract",
+    "resolve_link",
     "browser_screenshot",
     "browser_observe",
     "browser_network_requests",
@@ -81,7 +81,7 @@ def test_translate_response_strips_control_characters():
         request_headers={},
     )
 
-    result = _translate_response(page, "markdown", None, main_content_only=True)
+    result = ScraplingMCPServer()._translate_response(page, "markdown", None, main_content_only=True, link_mode="ref")
 
     joined = "".join(result.content)
     assert "HelloWorld" in joined and "Foobar" in joined
@@ -749,7 +749,7 @@ class TestModeSplitContract:
     """Session setup and per-request options must stay in sync with the library."""
 
     def test_browser_fetch_signature_matches_the_derived_fetch_keys(self):
-        """browser_fetch exposes exactly the stealth per-request keys (plus url/session_id/extraction trio)"""
+        """browser_fetch exposes the stealth per-request keys plus MCP-only options."""
         params = set(inspect.signature(ScraplingMCPServer.browser_fetch).parameters) - {
             "self",
             "url",
@@ -757,6 +757,7 @@ class TestModeSplitContract:
             "extraction_type",
             "css_selector",
             "main_content_only",
+            "link_mode",
         }
         assert params == set(_STEALTH_FETCH_KEYS), (
             f"browser_fetch params drifted from _STEALTH_FETCH_KEYS: {params ^ set(_STEALTH_FETCH_KEYS)}"
@@ -1245,6 +1246,7 @@ class TestServerToolRegistration:
                 "browser_screenshot",
                 "browser_observe",
                 "browser_extract",
+                "resolve_link",
                 "browser_actions",
                 "browser_evaluate",
                 "browser_save_state",
@@ -1279,6 +1281,7 @@ class TestServerToolRegistration:
         assert session_props["solve_cloudflare"]["type"] == "boolean"
         assert session_props["solve_cloudflare"]["default"] is False
         assert session_props["extraction_type"]["default"] == "markdown"
+        assert session_props["link_mode"]["default"] == "ref"
         assert set(session_props["extraction_type"]["enum"]) == {"markdown", "html", "text", "snapshot"}
         assert {"depth", "boxes"}.isdisjoint(session_props)
 
@@ -1306,6 +1309,8 @@ class TestServerToolRegistration:
             assert {"urls", "session_id"}.isdisjoint(props)
             assert tools[name].input_schema["required"] == ["url"]
             assert props["extraction_type"]["default"] == "markdown"
+            assert props["link_mode"]["default"] == "ref"
+            assert set(props["link_mode"]["enum"]) == {"ref", "text", "full"}
             assert set(props["extraction_type"]["enum"]) == {"markdown", "html", "text"}
             assert tools[name].output_schema == tools["session_make_request"].output_schema
         request_props = tools["make_request"].input_schema["properties"]

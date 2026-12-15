@@ -16,7 +16,13 @@ See [Scrapling MCP vs. Playwright MCP](../blog/posts/why-scrapling-mcp.md).
 
 ## Features
 
-The Scrapling MCP Server provides seventeen tools for web scraping and browser interaction. One-shot tools fetch a single URL and close their own browser or client. Session tools keep cookies and settings across calls, so the AI can continue browser actions on the same tab and inspect network history.
+The Scrapling MCP Server provides eighteen tools for web scraping and browser interaction. One-shot tools fetch a single URL and close their own browser or client. Session tools keep cookies and settings across calls, so the AI can continue browser actions on the same tab and inspect network history.
+
+### Link output modes
+
+MCP page extraction defaults to `link_mode="ref"` for Markdown, HTML, and text. Links and image URLs appear as `[L1]`, `[L2]`, etc. Pass `link_batch` and the number to `resolve_link` to read one complete HTTP(S) URL without fetching it. The server retains up to 64 batches for ten minutes, with up to 512 unique URLs per batch. A number is valid only within its batch.
+
+Use `link_mode="text"` to omit link and image URLs, or `link_mode="full"` for the original rendering. Plain text URLs written into a page are not rewritten. Snapshot output and CLI extraction are unchanged.
 
 ### One-shot tools
 

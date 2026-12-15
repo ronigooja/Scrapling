@@ -35,6 +35,7 @@ from ._browser_actions import (
     _validate_actions,
 )
 from ._network_formatting import NetworkPart, NetworkRequestInfo, NetworkRequestModel, _request_details
+from ._links import LinkCache, LinkMode, LinkReferences
 from ._snapshot_search import _search_snapshot
 from scrapling.core.shell import Convertor, _CONTROL_CHARS_PATTERN
 from scrapling.engines.toolbelt.custom import Response as _ScraplingResponse
@@ -115,6 +116,7 @@ class ResponseModel(BaseModel):
     status: int = Field(description="The status code returned by the website.")
     content: list[str] = Field(description="The page content as Markdown, HTML, text, or an AI ARIA snapshot.")
     url: str = Field(description="The URL given by the user that resulted in this response.")
+    link_batch: str | None = Field(default=None, description="Pass with a link number to resolve_link; null if none.")
 
 
 class NetworkRequestsModel(BaseModel):
@@ -158,13 +160,22 @@ class _SessionEntry:
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
 
-def _translate_response(
-    page: _ScraplingResponse,
+def _extract_with_links(
+    page: Selector,
     extraction_type: extraction_types,
     css_selector: Optional[str],
     main_content_only: bool,
-) -> ResponseModel:
-    """Extract content from a response and translate it to a ResponseModel."""
+    link_mode: LinkMode,
+) -> tuple[list[str], LinkReferences | None]:
+    refs = None
+    if link_mode != "full":
+        base_url = page.url
+        if link_mode == "ref":
+            try:
+                base_url = page.urljoin("")
+            except ValueError:
+                pass  # Ignore a malformed HTML base URL.
+        refs = LinkReferences(base_url, link_mode)
     content = [
         _CONTROL_CHARS_PATTERN.sub("", chunk)
         for chunk in Convertor._extract_content(
@@ -172,9 +183,10 @@ def _translate_response(
             css_selector=css_selector,
             extraction_type=extraction_type,
             main_content_only=main_content_only,
+            transform=refs.transform if refs is not None else None,
         )
     ]
-    return ResponseModel(status=page.status, content=content, url=page.url)
+    return content, refs
 
 
 def _normalize_credentials(credentials: Optional[Dict[str, str]]) -> Optional[Tuple[str, str]]:
@@ -240,6 +252,26 @@ class ScraplingMCPServer:
         """
         self._sessions: Dict[str, _SessionEntry] = {}
         self._auth_token = auth_token or environ.get("SCRAPLING_MCP_AUTH_TOKEN") or None
+        self._links = LinkCache()
+
+    def _translate_response(
+        self,
+        page: _ScraplingResponse,
+        extraction_type: extraction_types,
+        css_selector: Optional[str],
+        main_content_only: bool,
+        link_mode: LinkMode,
+    ) -> ResponseModel:
+        content, refs = _extract_with_links(page, extraction_type, css_selector, main_content_only, link_mode)
+        return ResponseModel(status=page.status, content=content, url=page.url, link_batch=self._links.save(refs))
+
+    async def resolve_link(
+        self,
+        link_batch: Annotated[str, Field(description="Link batch ID returned with the extracted content.")],
+        number: Annotated[int, Field(ge=1, description="Number from the link marker, e.g. 3 for [L3].")],
+    ) -> str:
+        """Return one saved URL without visiting it; batches expire after 10 minutes or cache eviction."""
+        return self._links.resolve(link_batch, number)
 
     def _get_session(self, session_id: str, expected_type: List[SessionType]) -> _SessionEntry:
         """Look up an active session by ID and validate its type against the allowed types."""
@@ -487,6 +519,7 @@ class ScraplingMCPServer:
         main_content_only: Annotated[
             bool, Field(description="Clean body/target content for AI; ignored for snapshots.")
         ] = True,
+        link_mode: LinkMode = "ref",
     ) -> str:
         """Read the current page or one element as snapshot, HTML, Markdown, or text without navigating.
         Return plain text; snapshot search keeps refs, ancestor paths and three lines of nearby context."""
@@ -502,21 +535,20 @@ class ScraplingMCPServer:
             snapshot = await self._browser_snapshot(session_id, css_selector=target, depth=depth, boxes=boxes)
             return _search_snapshot(snapshot, pattern) if pattern is not None else snapshot
         with self._browser_page(session_id) as (_, page):
-            content = (
-                await page.locator(target).evaluate("(element) => element.outerHTML")
-                if target is not None
-                else await ResponseFactory._get_async_page_content(page)
+            base_url = page.url
+            if target is None:
+                content = await ResponseFactory._get_async_page_content(page)
+            elif link_mode == "ref":
+                content, base_url = await page.locator(target).evaluate(
+                    "(element) => [element.outerHTML, element.baseURI]"
+                )
+            else:
+                content = await page.locator(target).evaluate("(element) => element.outerHTML")
+            chunks, refs = _extract_with_links(
+                Selector(content=content, url=base_url), extraction_type, None, main_content_only, link_mode
             )
-            return _CONTROL_CHARS_PATTERN.sub(
-                "",
-                "".join(
-                    Convertor._extract_content(
-                        Selector(content=content, url=page.url),
-                        extraction_type=extraction_type,
-                        main_content_only=main_content_only,
-                    )
-                ),
-            )
+            batch = self._links.save(refs)
+            return (f"link_batch: {batch}\n\n" if batch else "") + "".join(chunks)
 
     async def _browser_snapshot(
         self,
@@ -705,8 +737,8 @@ class ScraplingMCPServer:
                 )
             ]
 
-    @staticmethod
     async def make_request(
+        self,
         url: Annotated[str, Field(description="URL to fetch.")],
         method: Annotated[SUPPORTED_HTTP_METHODS, Field(description="HTTP method.")] = "GET",
         impersonate: Annotated[
@@ -722,6 +754,7 @@ class ScraplingMCPServer:
         main_content_only: Annotated[
             bool, Field(description="Sanitize <body> content before selection; False uses the full document.")
         ] = True,
+        link_mode: LinkMode = "ref",
         params: Annotated[Optional[Dict], Field(description="Query parameters.")] = None,
         data: Annotated[Optional[Dict[str, str] | str], Field(description="Form or raw body; ignored for GET.")] = None,
         json: Annotated[Optional[Dict | List], Field(description="JSON body; ignored for GET.")] = None,
@@ -782,7 +815,7 @@ class ScraplingMCPServer:
         async with FetcherSession() as session:
             session._block_private_ips = True
             page = await getattr(session, method.lower())(url, **request_kwargs)
-            return _translate_response(page, extraction_type, css_selector, main_content_only)
+            return self._translate_response(page, extraction_type, css_selector, main_content_only, link_mode)
 
     async def browser_fetch_once(
         self,
@@ -794,6 +827,7 @@ class ScraplingMCPServer:
         main_content_only: Annotated[
             bool, Field(description="Sanitize <body> content before selection; False uses the full document.")
         ] = True,
+        link_mode: LinkMode = "ref",
         headless: Annotated[bool, Field(description="Hide the browser window.")] = True,
         google_search: Annotated[
             bool, Field(description="Set a Google referer, overriding any supplied referer.")
@@ -880,7 +914,7 @@ class ScraplingMCPServer:
         async with session:
             page = await session.fetch(url)
 
-        return _translate_response(page, extraction_type, css_selector, main_content_only)
+        return self._translate_response(page, extraction_type, css_selector, main_content_only, link_mode)
 
     async def browser_fetch(
         self,
@@ -897,6 +931,7 @@ class ScraplingMCPServer:
             bool,
             Field(description="Sanitize <body> before selection; False uses the full document. Ignored for snapshots."),
         ] = True,
+        link_mode: LinkMode = "ref",
         wait: Annotated[
             int | float, Field(description="Extra milliseconds after the page is ready, before returning.")
         ] = 0,
@@ -958,7 +993,7 @@ class ScraplingMCPServer:
             return ResponseModel(
                 status=page.status, content=[await self._browser_snapshot(session_id, css_selector)], url=page.url
             )
-        return _translate_response(page, extraction_type, css_selector, main_content_only)
+        return self._translate_response(page, extraction_type, css_selector, main_content_only, link_mode)
 
     async def session_make_request(
         self,
@@ -972,6 +1007,7 @@ class ScraplingMCPServer:
         main_content_only: Annotated[
             bool, Field(description="Sanitize <body> content before selection; False uses the full document.")
         ] = True,
+        link_mode: LinkMode = "ref",
         params: Annotated[Optional[Dict], Field(description="Query parameters.")] = None,
         data: Annotated[Optional[Dict[str, str] | str], Field(description="Form or raw body; ignored for GET.")] = None,
         json: Annotated[Optional[Dict | List], Field(description="JSON body; ignored for GET.")] = None,
@@ -1022,7 +1058,7 @@ class ScraplingMCPServer:
             request_kwargs.update(data=data, json=json)
 
         page = await getattr(entry.session._client, method.lower())(url, **request_kwargs)
-        return _translate_response(page, extraction_type, css_selector, main_content_only)
+        return self._translate_response(page, extraction_type, css_selector, main_content_only, link_mode)
 
     @staticmethod
     def _transport_security(allowed_hosts: Sequence[str]) -> Optional[TransportSecuritySettings]:
@@ -1055,7 +1091,8 @@ class ScraplingMCPServer:
 5. Session options persist from opening; fetch options apply per call, with schema defaults.
 6. Each browser session uses one page; finish each call before starting the next in that session.
 7. Network history capturing omits failed/unfinished requests. Limits: 1000 requests and 20 MiB of saved response bodies; oldest records are removed first. Response bodies over 1 MiB are skipped.
-8. For challenges that have a slider with changing speed, don't release the mouse click without checking the page first to see if mouse adjustment needed before releasing. Keep repeating until you are certain.""",
+8. For challenges that have a slider with changing speed, don't release the mouse click without checking the page first to see if mouse adjustment needed before releasing. Keep repeating until you are certain.
+9. Page extraction defaults to [L1]-style link and image references. Use resolve_link with the link_batch and number only when you need the full URL.""",
         }
         if self._auth_token:
             base_url = AnyHttpUrl(f"http://{host}:{port}")
@@ -1135,6 +1172,12 @@ class ScraplingMCPServer:
             description=self.browser_extract.__doc__,
             structured_output=False,
             annotations=_FETCH_TOOL_ANNOTATIONS,
+        )
+        server.add_tool(
+            _mcp_tool(self.resolve_link),
+            title="Resolve saved link",
+            structured_output=False,
+            annotations=_LIST_TOOL_ANNOTATIONS,
         )
         server.add_tool(
             _mcp_tool(self.browser_actions),
