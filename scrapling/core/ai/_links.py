@@ -14,7 +14,7 @@ from scrapling.core._types import Annotated, Literal
 LinkMode = Annotated[
     Literal["ref", "text", "full"],
     Field(
-        description="Use public short links (ref), omit link URLs (text), or keep original output (full). Ignored for snapshots."
+        description="Prefer the default ref: short links are clickable. Use full only when the user explicitly requests original URLs. Use text when URLs are unnecessary. Ignored for snapshots."
     ),
 ]
 _BATCH_SIZE = 100
