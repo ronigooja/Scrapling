@@ -1106,7 +1106,7 @@ class ScraplingMCPServer:
 8. For challenges that have a slider with changing speed, don't release the mouse click without checking the page first to see if mouse adjustment needed before releasing. Keep repeating until you are certain.
 9. For direct output, prefer the default `ref` mode for clickable short links on public standalone pages. Use `text` when URLs are unnecessary. If the user requests original URLs, use `full` and skip shortening.
 10. In Code Mode, discover tools by exact path using `search("tools.scrapling.make_request")`, not space-separated keywords. When multiple tools are needed, look them up together and return only their signatures.
-11. In Code Mode, fetch with `link_mode="full"`, select relevant results, and call `shorten_links` on the selected public URLs within the same `execute` call. Return only the processed results with the returned `urls` in order, not raw pages or intermediate results. Skip shortening when original URLs are requested.""",
+11. In Code Mode, use the default `ref` when returning fetched content directly. Use `full` only for processing within the same `execute` call or when original URLs are requested. For processed output, call `shorten_links` on selected public URLs in that call unless originals are requested.""",
         }
         if self._auth_token:
             base_url = AnyHttpUrl(f"http://{host}:{port}")
