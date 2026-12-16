@@ -79,9 +79,7 @@ async def test_browser_extract_default_resolves_relative_link_in_target() -> Non
     page.locator.return_value.evaluate.return_value = ['<a href="more">More</a>', "https://extract.test/base/"]
     async with Client(server._build_server("127.0.0.1", 8000)) as client:
         output = await _extract(client, target="a", extraction_type="markdown")
-        header, content = output.split("\n\n", 1)
-        assert "More [L1]" in content
-        assert await server.resolve_link(header.removeprefix("link_batch: "), 1) == "https://extract.test/base/more"
+        assert "[More](https://extract.test/base/more)" in output
 
 
 @pytest.mark.asyncio

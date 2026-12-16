@@ -48,7 +48,6 @@ MCP_TOOLS = {
     "browser_actions",
     "browser_evaluate",
     "browser_extract",
-    "resolve_link",
     "browser_screenshot",
     "browser_observe",
     "browser_network_requests",
@@ -68,7 +67,8 @@ async def server() -> AsyncGenerator[ScraplingMCPServer, None]:
             await instance.close_session(session_id)
 
 
-def test_translate_response_strips_control_characters():
+@pytest.mark.asyncio
+async def test_translate_response_strips_control_characters():
     """Pages with control chars like U+0008 must not crash the request/fetch path (issue #366)"""
     html = "<html><body><p>Hello\x08World</p>\t\n<div>Foo\x0cbar</div></body></html>"
     page = Response(
@@ -81,7 +81,9 @@ def test_translate_response_strips_control_characters():
         request_headers={},
     )
 
-    result = ScraplingMCPServer()._translate_response(page, "markdown", None, main_content_only=True, link_mode="ref")
+    result = await ScraplingMCPServer()._translate_response(
+        page, "markdown", None, main_content_only=True, link_mode="ref"
+    )
 
     joined = "".join(result.content)
     assert "HelloWorld" in joined and "Foobar" in joined
@@ -1246,7 +1248,6 @@ class TestServerToolRegistration:
                 "browser_screenshot",
                 "browser_observe",
                 "browser_extract",
-                "resolve_link",
                 "browser_actions",
                 "browser_evaluate",
                 "browser_save_state",

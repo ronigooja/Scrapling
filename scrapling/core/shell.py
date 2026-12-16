@@ -716,6 +716,15 @@ class Convertor:
         return Selector(root=clean_root, url=page.url, keep_comments=False)
 
     @classmethod
+    def _select_content(cls, page: Selector, css_selector: Optional[str], main_content_only: bool) -> list[Selector]:
+        if not page or not isinstance(page, Selector):  # pragma: no cover
+            raise TypeError("Input must be of type `Selector`")
+        if main_content_only:
+            page = cast(Selector, page.css("body").first) or page
+            page = cls._sanitize_for_ai(cls._strip_noise_tags(page))
+        return [page] if not css_selector else list(cast(Selectors, page.css(css_selector)))
+
+    @classmethod
     def _extract_content(
         cls,
         page: Selector,
@@ -724,40 +733,42 @@ class Convertor:
         main_content_only: bool = False,
         transform: Optional[Callable[[Selector], Selector]] = None,
     ) -> Generator[str, None, None]:
-        """Extract the content of a Selector"""
-        if not page or not isinstance(page, Selector):  # pragma: no cover
-            raise TypeError("Input must be of type `Selector`")
-        elif not extraction_type or extraction_type not in cls._extension_map.values():
-            raise ValueError(f"Unknown extraction type: {extraction_type}")
-        else:
-            if main_content_only:
-                page = cast(Selector, page.css("body").first) or page
-                page = cls._strip_noise_tags(page)
-                page = cls._sanitize_for_ai(page)
+        """Extract the content of a Selector."""
+        yield from cls._render_content(
+            cls._select_content(page, css_selector, main_content_only), extraction_type, transform
+        )
 
-            pages = [page] if not css_selector else cast(Selectors, page.css(css_selector))
-            for page in pages:
-                if transform is not None:
-                    page = transform(page)
-                match extraction_type:
-                    case "markdown":
-                        yield cls._convert_to_markdown(page.html_content)
-                    case "html":
-                        yield page.html_content
-                    case "text":
-                        txt_content = page.get_all_text(
-                            strip=True, ignore_tags=("script", "style", "noscript", "svg", "iframe")
-                        )
-                        for s in (
-                            "\n",
-                            "\r",
-                            "\t",
-                            " ",
-                        ):
-                            # Remove consecutive white-spaces
-                            txt_content = TextHandler(re_sub(f"[{s}]+", s, txt_content))
-                        yield txt_content
-            yield ""
+    @classmethod
+    def _render_content(
+        cls,
+        pages: list[Selector],
+        extraction_type: extraction_types,
+        transform: Optional[Callable[[Selector], Selector]] = None,
+    ) -> Generator[str, None, None]:
+        if not extraction_type or extraction_type not in cls._extension_map.values():
+            raise ValueError(f"Unknown extraction type: {extraction_type}")
+        for page in pages:
+            if transform is not None:
+                page = transform(page)
+            match extraction_type:
+                case "markdown":
+                    yield cls._convert_to_markdown(page.html_content)
+                case "html":
+                    yield page.html_content
+                case "text":
+                    txt_content = page.get_all_text(
+                        strip=True, ignore_tags=("script", "style", "noscript", "svg", "iframe")
+                    )
+                    for s in (
+                        "\n",
+                        "\r",
+                        "\t",
+                        " ",
+                    ):
+                        # Remove consecutive white-spaces
+                        txt_content = TextHandler(re_sub(f"[{s}]+", s, txt_content))
+                    yield txt_content
+        yield ""
 
     @classmethod
     def write_content_to_file(
