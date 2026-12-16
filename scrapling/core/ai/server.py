@@ -22,7 +22,7 @@ from mcp.server.caching import CacheHint
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import Icon, ImageContent, TextContent, ToolAnnotations
 from msgspec import ValidationError as MsgspecValidationError
-from pydantic import AnyHttpUrl, BaseModel, Field
+from pydantic import AnyHttpUrl, BaseModel, Field, WithJsonSchema
 from patchright.async_api import Error as PatchrightError
 
 from scrapling import Selector, __version__
@@ -53,7 +53,6 @@ from scrapling.core._types import (
     Awaitable,
     Callable,
     Annotated,
-    TypeAliasType,
     Set,
     Sequence,
     Iterator,
@@ -64,8 +63,12 @@ from scrapling.core._types import (
     SUPPORTED_HTTP_METHODS,
 )
 
-_BrowserProfile = TypeAliasType("_BrowserProfile", BrowserTypeLiteral)
-_MCPImpersonateType = _BrowserProfile | List[_BrowserProfile] | None
+# Keep curl_cffi's runtime validation without expanding its profile enum twice in tool signatures.
+_BrowserProfile = Annotated[BrowserTypeLiteral, WithJsonSchema({"type": "string"})]
+_MCPImpersonateType = Annotated[
+    _BrowserProfile | List[_BrowserProfile] | None,
+    Field(description="curl_cffi profile (e.g. chrome, firefox, safari); lists randomize per attempt, null disables."),
+]
 
 SessionType = Literal["stealthy", "static"]
 SessionExtractionType = Literal[extraction_types, "snapshot"]
@@ -416,12 +419,7 @@ class ScraplingMCPServer:
         session_id: Annotated[
             Optional[str], Field(description="Custom ID; a random 12-character hex ID if omitted.")
         ] = None,
-        impersonate: Annotated[
-            _MCPImpersonateType,
-            Field(
-                description='Browser/version to impersonate; "chrome" uses the latest supported Chrome profile. Lists pick randomly per attempt; None disables impersonation.'
-            ),
-        ] = "chrome",
+        impersonate: _MCPImpersonateType = "chrome",
         proxy: Annotated[
             Optional[str], Field(description="Proxy URL for all session requests, optionally including credentials.")
         ] = None,
@@ -748,18 +746,13 @@ class ScraplingMCPServer:
         self,
         url: Annotated[str, Field(description="URL to fetch.")],
         method: Annotated[SUPPORTED_HTTP_METHODS, Field(description="HTTP method.")] = "GET",
-        impersonate: Annotated[
-            _MCPImpersonateType,
-            Field(
-                description='Browser/version to impersonate; "chrome" uses the latest supported Chrome profile. Lists pick randomly per attempt; None disables impersonation.'
-            ),
-        ] = "chrome",
+        impersonate: _MCPImpersonateType = "chrome",
         extraction_type: Annotated[extraction_types, Field(description="Content output format.")] = "markdown",
         css_selector: Annotated[
-            Optional[str], Field(description="Select matching elements after `main_content_only` filtering.")
+            Optional[str], Field(description="CSS selector applied after main-content filtering.")
         ] = None,
         main_content_only: Annotated[
-            bool, Field(description="Sanitize <body> content before selection; False uses the full document.")
+            bool, Field(description="Clean <body> first; false uses the full document.")
         ] = True,
         link_mode: LinkMode = "ref",
         params: Annotated[Optional[Dict], Field(description="Query parameters.")] = None,
@@ -775,9 +768,7 @@ class ScraplingMCPServer:
             ),
         ] = "safe",
         max_redirects: Annotated[int, Field(description="Redirect limit; -1 means unlimited.")] = 30,
-        retries: Annotated[
-            Optional[int], Field(description="Maximum attempts, including the first; None or values below 1 send once.")
-        ] = 3,
+        retries: Annotated[Optional[int], Field(description="Total attempts; null or <1 means one.")] = 3,
         retry_delay: Annotated[Optional[int], Field(description="Seconds between retries.")] = 1,
         proxy: Annotated[Optional[str], Field(description="Proxy URL, optionally including credentials.")] = None,
         proxy_auth: Annotated[
