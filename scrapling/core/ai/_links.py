@@ -14,7 +14,7 @@ from scrapling.core._types import Annotated, Literal
 LinkMode = Annotated[
     Literal["ref", "text", "full"],
     Field(
-        description="Prefer the default ref: short links are clickable. Use full only when the user explicitly requests original URLs. Use text when URLs are unnecessary. Ignored for snapshots."
+        description="Use ref (default) for direct output, full for intermediate Code Mode processing or original URLs, and text to omit URLs. Ignored for snapshots."
     ),
 ]
 _BATCH_SIZE = 100
@@ -69,6 +69,14 @@ class ShortLinks:
         base, key = environ.get("SCRAPLING_SHORTLINK_ORIGIN"), environ.get("SCRAPLING_SHORTLINK_API_KEY")
         return cls(base, key) if base and key else None
 
+    def _is_short_link(self, url: str) -> bool:
+        return url.startswith(self.base) and _SHORT_CODE.fullmatch(url[len(self.base) :]) is not None
+
+    async def shorten(self, urls: list[str]) -> list[str]:
+        unique = dict.fromkeys(url for url in urls if is_public_candidate(url) and not self._is_short_link(url))
+        links = await self.register(unique)
+        return [links.get(url, url) for url in urls]
+
     async def register(self, urls: dict[str, None]) -> dict[str, str]:
         unique = list(urls)
         links: dict[str, str] = {}
@@ -95,11 +103,7 @@ class ShortLinks:
                         for raw, row in zip(batch, rows):
                             if isinstance(row, dict) and row.get("status") == "ok":
                                 url = row.get("url")
-                                if (
-                                    isinstance(url, str)
-                                    and url.startswith(self.base)
-                                    and _SHORT_CODE.fullmatch(url[len(self.base) :])
-                                ):
+                                if isinstance(url, str) and self._is_short_link(url):
                                     links[raw] = url
         except (RequestsError, ValueError, TimeoutError):
             pass  # Keep the originals for entries that did not receive a valid short URL.

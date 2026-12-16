@@ -118,6 +118,10 @@ class ResponseModel(BaseModel):
     url: str = Field(description="The URL given by the user that resulted in this response.")
 
 
+class ShortenedLinksModel(BaseModel):
+    urls: list[str] = Field(description="URLs in input order, with originals for any not shortened.")
+
+
 class NetworkRequestsModel(BaseModel):
     """Recorded request summaries and pagination details."""
 
@@ -223,6 +227,15 @@ class ScraplingMCPServer:
         self._sessions: Dict[str, _SessionEntry] = {}
         self._auth_token = auth_token or environ.get("SCRAPLING_MCP_AUTH_TOKEN") or None
         self._links = ShortLinks.from_environment()
+
+    async def shorten_links(
+        self, urls: Annotated[list[str], Field(description="Absolute public URLs to include in the final output.")]
+    ) -> ShortenedLinksModel:
+        """Batch-shorten public URLs for final Code Mode output. Use after processing, not for navigation.
+
+        Publishes eligible URLs to the configured shortlink service. Returns `urls` in input order, including duplicates.
+        """
+        return ShortenedLinksModel(urls=await self._links.shorten(urls) if self._links else urls)
 
     async def _extract_with_links(
         self,
@@ -1100,7 +1113,8 @@ class ScraplingMCPServer:
 6. Each browser session uses one page; finish each call before starting the next in that session.
 7. Network history capturing omits failed/unfinished requests. Limits: 1000 requests and 20 MiB of saved response bodies; oldest records are removed first. Response bodies over 1 MiB are skipped.
 8. For challenges that have a slider with changing speed, don't release the mouse click without checking the page first to see if mouse adjustment needed before releasing. Keep repeating until you are certain.
-9. Prefer the default `ref` mode. On public standalone pages, eligible URLs become clickable short links when configured. Use `full` only when the user explicitly requests original URLs. Use `text` when URLs are unnecessary.""",
+9. For direct output, prefer the default `ref` mode for clickable short links on public standalone pages. Use `text` when URLs are unnecessary. If the user requests original URLs, use `full` and skip shortening.
+10. In Code Mode, use `link_mode="full"` for intermediate processing and navigation. Before returning results to the model, call `shorten_links` only on the public URLs selected for output and use the returned `urls` in order.""",
         }
         if self._auth_token:
             base_url = AnyHttpUrl(f"http://{host}:{port}")
@@ -1158,6 +1172,12 @@ class ScraplingMCPServer:
             description=self.browser_fetch_once.__doc__,
             structured_output=True,
             annotations=_FETCH_TOOL_ANNOTATIONS,
+        )
+        server.add_tool(
+            _mcp_tool(self.shorten_links),
+            title="Shorten public links",
+            structured_output=True,
+            annotations=_SESSION_TOOL_ANNOTATIONS,
         )
         # Session-scoped fetch tools
         server.add_tool(

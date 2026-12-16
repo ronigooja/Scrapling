@@ -6,9 +6,11 @@ See [Scrapling MCP vs. Playwright MCP](https://scrapling.readthedocs.io/en/lates
 
 ## Features
 
-The Scrapling MCP Server provides seventeen tools for web scraping and browser interaction. One-shot tools fetch a single URL and close their own browser or client. Session tools keep cookies and settings across calls, so the AI can continue browser actions on the same tab and inspect network history.
+One-shot tools fetch a single URL and close their own browser or client. Session tools keep cookies and settings across calls, so the AI can continue browser actions on the same tab and inspect network history.
 
 ### One-shot tools
+
+- **`shorten_links`**: Batch-shorten public URLs selected for final Code Mode output after processing with `link_mode="full"`.
 
 #### 🚀 Basic HTTP Scraping
 - **`make_request`**: Fast HTTP requests with any method (GET, POST, PUT, DELETE) and browser fingerprint impersonation, generating real browser headers matching the TLS version, HTTP/3, and more!

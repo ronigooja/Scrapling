@@ -40,6 +40,7 @@ MCP_TOOLS = {
     "make_request",
     "browser_fetch_once",
     "open_request_session",
+    "shorten_links",
     "session_make_request",
     "browser_open",
     "browser_save_state",
@@ -1397,7 +1398,7 @@ class TestServerToolRegistration:
         ):
             assert annotations[name].read_only_hint is True
             assert annotations[name].open_world_hint is True
-        for name in ("browser_open", "open_request_session", "close_session"):
+        for name in ("browser_open", "open_request_session", "close_session", "shorten_links"):
             assert annotations[name].read_only_hint is False
             assert annotations[name].destructive_hint is False
             assert annotations[name].open_world_hint is True

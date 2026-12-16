@@ -5,7 +5,7 @@ description: "Look up MCP server tools, request models, response models and sess
 
 # MCP Server API Reference
 
-The **Scrapling MCP Server** provides seventeen tools for web scraping and browser interaction through the Model Context Protocol (MCP). This server integrates Scrapling's capabilities directly into AI chatbots and agents, allowing conversational web scraping with advanced anti-bot bypass features.
+The **Scrapling MCP Server** provides tools for web scraping and browser interaction through the Model Context Protocol (MCP).
 
 You can start the MCP server by running:
 
@@ -71,6 +71,7 @@ Model classes for session management:
 The main MCP server class that provides all web scraping tools:
 
 - **`make_request`**: Fetch one URL through HTTP with browser impersonation and automatic client cleanup. Supports GET, POST, PUT, and DELETE.
+- **`shorten_links`**: Batch-shorten public URLs for final output. See [link output modes](../ai/mcp-server.md#link-output-modes).
 - **`browser_fetch_once`**: Fetch one URL through a stealthy browser with JavaScript rendering and Cloudflare handling, then close the browser. Use a persistent session for later actions or network history.
 
 - **`browser_extract`**: Read the current page or one element as an AI snapshot, HTML, Markdown, or text without reloading it. Keep results from forms and page actions. Snapshots include element roles, names, references, positions, and sizes; regex search returns matching lines with nearby context and parent nodes.

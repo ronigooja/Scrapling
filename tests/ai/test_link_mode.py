@@ -88,6 +88,31 @@ async def test_registration_batches_and_keeps_original_on_failure(monkeypatch):
     assert all(c.kwargs["allow_redirects"] is False for c in post.await_args_list)
 
 
+@pytest.mark.asyncio
+async def test_shorten_links_through_mcp_preserves_order_and_fallback(monkeypatch):
+    fallback = "https://example.org/unavailable"
+    private = "http://127.0.0.1/private"
+    existing = f"{ORIGIN}/12345678"
+    urls = [TARGET, private, fallback, TARGET, SIGNED, existing]
+    register = AsyncMock(return_value={TARGET: f"{ORIGIN}/abcdefgh"})
+    instance = ScraplingMCPServer()
+    instance._links = _links.ShortLinks(ORIGIN, "test")
+    monkeypatch.setattr(instance._links, "register", register)
+    async with Client(instance._build_server("127.0.0.1", 8000)) as client:
+        result = await client.call_tool("shorten_links", {"urls": urls})
+        assert not result.is_error, result.content
+        assert result.structured_content == {
+            "urls": [f"{ORIGIN}/abcdefgh", private, fallback, f"{ORIGIN}/abcdefgh", SIGNED, existing]
+        }
+        register.assert_awaited_once_with({TARGET: None, fallback: None})
+
+        instance._links = None
+        result = await client.call_tool("shorten_links", {"urls": urls})
+        assert not result.is_error, result.content
+        assert result.structured_content == {"urls": urls}
+        register.assert_awaited_once()
+
+
 @pytest.mark.parametrize(
     "url",
     [
